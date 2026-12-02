@@ -15,9 +15,42 @@ export function GasCard({rows,limits}:{rows:Row[];limits:any}){const values=last
 export function GpsCard({row}:{row?:Row}){return <article className="metric telemetry-card"><span className="metric-icon gps-icon">⌖</span><div><h3>GPS · ubicación</h3>{row?.gps_fix===true?<p className="coordinates">{row.gps_latitude?.toFixed(6)}<br/>{row.gps_longitude?.toFixed(6)}</p>:<strong>—</strong>}<span className={'badge '+(row?.gps_fix===true?'normal':row?.gps_fix===false?'informational':'missing')}>{row?.gps_fix===true?'Posición válida':row?.gps_fix===false?'Sin señal':'Sin datos'}</span>{row&&<small className="sample-time">{new Date(row.measured_at).toLocaleString('es-PE')}</small>}</div></article>;}
 export function ExtendedPanels({rows,limits}:{rows:Row[];limits:any}){
  const latest=lastReported(rows,'gps_fix'),gasValues=lastGases(rows),keys=[...new Set(rows.flatMap(r=>(r.gas_readings||[]).map(g=>g.gas+'|'+g.unit)))].sort(),[selected,setSelected]=useState(''),channel=keys.includes(selected)?selected:keys[0]||'',ref=useRef<HTMLDivElement>(null);
- useEffect(()=>{if(!ref.current||!channel)return;const [gas,unit]=channel.split('|'),chart=echarts.init(ref.current);chart.setOption({animation:false,color:['#61d6d0'],tooltip:{trigger:'axis'},grid:{left:48,right:18,top:30,bottom:34},xAxis:{type:'time',axisLabel:{color:'#9eb4cf',hideOverlap:true},splitLine:{show:false}},yAxis:{type:'value',name:unit,axisLabel:{color:'#9eb4cf',hideOverlap:true},splitLine:{lineStyle:{color:'#20364d'}}},series:[{name:gas+' ('+unit+')',type:'line',connectNulls:false,showSymbol:false,data:rows.flatMap((r,i)=>{const value=r.gas_readings?.find(g=>g.gas===gas&&g.unit===unit)?.value??null;return i>0&&Date.parse(r.measured_at)-Date.parse(rows[i-1].measured_at)>30000?[[Date.parse(rows[i-1].measured_at)+1,null],[r.measured_at,value]]:[[r.measured_at,value]]})}]});const resize=new ResizeObserver(()=>chart.resize());resize.observe(ref.current);return()=>{resize.disconnect();chart.dispose();};},[rows,channel]);
+ const plot=useRef<echarts.ECharts|null>(null);
+ useEffect(()=>{
+   if(!ref.current||!channel)return;
+   const chart=echarts.init(ref.current);
+   plot.current=chart;
+   const resize=new ResizeObserver(()=>chart.resize());
+   resize.observe(ref.current);
+   return ()=>{resize.disconnect();chart.dispose();plot.current=null;};
+ },[channel]);
+ useEffect(()=>{
+   if(!plot.current||!channel)return;
+   const [gas,unit]=channel.split('|');
+   const samples=rows.flatMap(row=>{
+     const reading=row.gas_readings?.find(g=>g.gas===gas&&g.unit===unit);
+     return reading?[[Date.parse(row.measured_at),reading.value]]:[];
+   }).sort((a,b)=>a[0]-b[0]);
+   const end=samples.at(-1)?.[0];
+   if(end==null)return;
+   const start=end-120000;
+   const data:Array<[number,number|null]>=[];
+   for(const [t,v] of samples){
+     if(t<start)continue;
+     const prev=data.at(-1);
+     if(prev&&t-prev[0]>30000)data.push([prev[0]+1,null]);
+     data.push([t,v]);
+   }
+   plot.current.setOption({
+     animationDurationUpdate:350,color:['#61d6d0'],tooltip:{trigger:'axis'},
+     grid:{left:50,right:24,top:30,bottom:34},
+     xAxis:{type:'time',min:start,max:end,axisLabel:{formatter:'{HH}:{mm}:{ss}',color:'#9eb4cf',hideOverlap:true}},
+     yAxis:{type:'value',scale:true,name:unit,axisLabel:{color:'#9eb4cf',hideOverlap:true},splitLine:{lineStyle:{color:'#20364d'}}},
+     series:[{name:gas+' ('+unit+')',type:'line',showSymbol:true,symbolSize:5,connectNulls:false,data}]
+   });
+ },[rows,channel]);
  const positions=rows.filter(r=>r.gps_fix===true&&r.gps_latitude!=null&&r.gps_longitude!=null),lat=positions.map(r=>r.gps_latitude!),lon=positions.map(r=>r.gps_longitude!),minX=Math.min(...lon),maxX=Math.max(...lon),minY=Math.min(...lat),maxY=Math.max(...lat),project=(r:Row)=>[20+(r.gps_longitude!-minX)/Math.max(.000001,maxX-minX)*360,160-(r.gps_latitude!-minY)/Math.max(.000001,maxY-minY)*140],points=positions.map(r=>project(r).join(',')).join(' '),last=positions.at(-1);
- return <div className="individual-charts extended-panels"><article><div className="panelheading"><h2>Emisiones de gases</h2>{keys.length>0&&<select aria-label="Gas de la gráfica" value={channel} onChange={e=>setSelected(e.target.value)}>{keys.map(k=><option key={k} value={k}>{k.replace('|',' · ')}</option>)}</select>}</div>{!keys.length&&<p className="muted">Esperando mediciones del analizador o sensor de gases.</p>}<div className="gas-readings">{gasValues.map(g=><div key={g.gas+g.unit}><span>{g.gas} <b>{g.value.toLocaleString('es-PE')} {g.unit}</b><small className="sample-time">Medido: {new Date(g.measured_at).toLocaleString('es-PE')}</small></span><span className={'badge '+gasLevel(g,limits)}>{levelText[gasLevel(g,limits)]}</span></div>)}</div>{channel&&<div ref={ref} className="chart smallchart"/>}<p className="chart-note">Cada gas conserva su unidad. Los límites son umbrales de inspección configurados para el equipo.</p></article><article><h2>GPS · posición y recorrido reciente</h2>{latest?.gps_fix===true?<><p className="sample-time">Medido: {new Date(latest.measured_at).toLocaleString('es-PE')}</p><p className="gps-position">Latitud {latest.gps_latitude?.toFixed(6)} · Longitud {latest.gps_longitude?.toFixed(6)}</p><dl className="gps-details"><dt>Velocidad</dt><dd>{latest.gps_speed_kmh?.toFixed(1)??'—'} km/h</dd><dt>Altitud</dt><dd>{latest.gps_altitude_m?.toFixed(1)??'—'} m</dd><dt>Precisión reportada</dt><dd>{latest.gps_accuracy_m?.toFixed(1)??'—'} m</dd><dt>Satélites</dt><dd>{latest.gps_satellites??'—'}</dd></dl></>:<p className="muted">{latest?.gps_fix===false?'El GPS reporta que no tiene una posición válida.':'Esperando posición del módulo GPS.'}</p>}{last&&<><svg viewBox="0 0 400 180" className="gps-track" role="img" aria-label="Recorrido relativo de posiciones GPS recientes"><path d="M20 20V160H380" stroke="#294963" fill="none"/>{positions.length>1&&<polyline points={points} fill="none" stroke="#53cba7" strokeWidth="2"/>}<circle cx={project(last)[0]} cy={project(last)[1]} r="5" fill="#f1bc42"/></svg><p className="chart-note">Trayectoria relativa sin mapa base · {positions.length} posiciones. Última posición recibida: {new Date(last.measured_at).toLocaleString('es-PE')}. No representa distancias a escala.</p></>}</article></div>;
+ return <div className="individual-charts extended-panels"><article><div className="panelheading"><h2>Emisiones de gases</h2>{keys.length>0&&<select aria-label="Gas de la gráfica" value={channel} onChange={e=>setSelected(e.target.value)}>{keys.map(k=><option key={k} value={k}>{k.replace('|',' · ')}</option>)}</select>}</div>{!keys.length&&<p className="muted">Esperando mediciones del analizador o sensor de gases.</p>}<div className="gas-readings">{gasValues.map(g=><div key={g.gas+g.unit}><span>{g.gas} <b>{g.value.toLocaleString('es-PE')} {g.unit}</b><small className="sample-time">Medido: {new Date(g.measured_at).toLocaleString('es-PE')}</small></span><span className={'badge '+gasLevel(g,limits)}>{levelText[gasLevel(g,limits)]}</span></div>)}</div>{channel&&<div ref={ref} className="chart smallchart"/>}<p className="chart-note">Últimos 2 minutos de lecturas · Cada punto corresponde a una medición recibida.</p></article><article><h2>GPS · posición y recorrido reciente</h2>{latest?.gps_fix===true?<><p className="sample-time">Medido: {new Date(latest.measured_at).toLocaleString('es-PE')}</p><p className="gps-position">Latitud {latest.gps_latitude?.toFixed(6)} · Longitud {latest.gps_longitude?.toFixed(6)}</p><dl className="gps-details"><dt>Velocidad</dt><dd>{latest.gps_speed_kmh?.toFixed(1)??'—'} km/h</dd><dt>Altitud</dt><dd>{latest.gps_altitude_m?.toFixed(1)??'—'} m</dd><dt>Precisión reportada</dt><dd>{latest.gps_accuracy_m?.toFixed(1)??'—'} m</dd><dt>Satélites</dt><dd>{latest.gps_satellites??'—'}</dd></dl></>:<p className="muted">{latest?.gps_fix===false?'El GPS reporta que no tiene una posición válida.':'Esperando posición del módulo GPS.'}</p>}{last&&<><svg viewBox="0 0 400 180" className="gps-track" role="img" aria-label="Recorrido relativo de posiciones GPS recientes"><path d="M20 20V160H380" stroke="#294963" fill="none"/>{positions.length>1&&<polyline points={points} fill="none" stroke="#53cba7" strokeWidth="2"/>}<circle cx={project(last)[0]} cy={project(last)[1]} r="5" fill="#f1bc42"/></svg><p className="chart-note">Trayectoria relativa sin mapa base · {positions.length} posiciones. Última posición recibida: {new Date(last.measured_at).toLocaleString('es-PE')}. No representa distancias a escala.</p></>}</article></div>;
 }
 export function ExtendedSettings({component,initial,editable,onSaved}:{component:string;initial:Record<string,any>;editable:boolean;onSaved:()=>void}){
  const [rules,setRules]=useState<GasLimit[]>(initial.gas_limits||[]),[message,setMessage]=useState('');useEffect(()=>{setRules(initial.gas_limits||[]);},[initial.gas_limits]);
