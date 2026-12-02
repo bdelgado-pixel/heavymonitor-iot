@@ -13,9 +13,9 @@ export function gases(value:unknown,limits=false):GasReading[]|GasLimit[]{
  if(!Array.isArray(value)||value.length>16)throw new BadRequestException('Se permiten hasta 16 lecturas o límites de gases');
  const seen=new Set<string>();
  const rows=value.map(item=>{
-  if(!item||typeof item!=='object'||typeof item.gas!=='string'||!/^[A-Z][A-Z0-9_]{0,23}$/.test(item.gas)||!gasUnits.includes(item.unit))throw new BadRequestException('Gas o unidad inválidos: usa ppm, %vol o mg/m3');
+  if(!item||typeof item!=='object'||typeof item.gas!=='string'||!/^[A-Z][A-Z0-9_]{0,23}$/.test(item.gas)||!(gasUnits.includes(item.unit)||(item.gas==='MQ135'&&['ADC','V'].includes(item.unit))))throw new BadRequestException('Gas o unidad inválidos: usa ppm, %vol o mg/m3');
   const key=item.gas+':'+item.unit;if(seen.has(key))throw new BadRequestException('Gas y unidad duplicados');seen.add(key);
-  const max=item.unit==='%vol'?100:1000000000;
+  const max=item.unit==='ADC'?4095:item.unit==='V'?3.3:item.unit==='%vol'?100:1000000000;
   for(const k of limits?['warning','critical']:['value'])if(typeof item[k]!=='number'||!Number.isFinite(item[k])||item[k]<0||item[k]>max)throw new BadRequestException('Valor de gas inválido');
   if(limits&&item.warning>=item.critical)throw new BadRequestException('El límite crítico del gas debe superar la advertencia');
   return limits?{gas:item.gas,unit:item.unit,warning:item.warning,critical:item.critical}:{gas:item.gas,unit:item.unit,value:item.value};
